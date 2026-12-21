@@ -1,0 +1,79 @@
+{
+  "@@locale": "en",
+  "appTitle": "AI Personal Productivity Assistant",
+  "@appTitle": {
+    "description": "The application title"
+  },
+  "splashTagline": "Your intelligent productivity companion",
+  "onboardingTitle1": "Welcome to Your AI Assistant",
+  "onboardingDescription1": "Boost your productivity with intelligent tools designed to help you work smarter every day.",
+  "onboardingTitle2": "Stay Organized Effortlessly",
+  "onboardingDescription2": "Manage tasks, calendar, documents, and email summaries from one unified dashboard.",
+  "onboardingTitle3": "Chat and Voice Powered",
+  "onboardingDescription3": "Interact naturally using AI chat and voice commands to get things done faster.",
+  "skip": "Skip",
+  "next": "Next",
+  "getStarted": "Get Started",
+  "loginTitle": "Sign In",
+  "loginSubtitle": "Sign in to access your personalized productivity dashboard.",
+  "emailLabel": "Email",
+  "emailHint": "Enter your email address",
+  "passwordLabel": "Password",
+  "passwordHint": "Enter your password",
+  "signIn": "Sign In",
+  "forgotPassword": "Forgot password?",
+  "dashboardTitle": "Dashboard",
+  "dashboardGreeting": "Hello, {name}!",
+  "@dashboardGreeting": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "dashboardSubtitle": "What would you like to do today?",
+  "featureAiChat": "AI Chat",
+  "featureAiChatDescription": "Chat with your AI assistant",
+  "featureVoiceAssistant": "Voice Assistant",
+  "featureVoiceAssistantDescription": "Control tasks with your voice",
+  "featureEmailSummary": "Email Summary",
+  "featureEmailSummaryDescription": "Review important emails quickly",
+  "featureCalendar": "Calendar",
+  "featureCalendarDescription": "View and manage your schedule",
+  "featureDocuments": "Documents",
+  "featureDocumentsDescription": "Access and organize your files",
+  "featureTasks": "Tasks",
+  "featureTasksDescription": "Track and complete your to-dos",
+  "featureSettings": "Settings",
+  "featureSettingsDescription": "Customize your experience",
+  "settingsTitle": "Settings",
+  "settingsTheme": "Theme",
+  "settingsThemeLight": "Light",
+  "settingsThemeDark": "Dark",
+  "settingsThemeSystem": "System",
+  "settingsLanguage": "Language",
+  "settingsLanguageEnglish": "English",
+  "settingsAbout": "About",
+  "settingsVersion": "Version {version}",
+  "@settingsVersion": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "comingSoonTitle": "Coming Soon",
+  "comingSoonMessage": "{feature} will be available in a future update.",
+  "@comingSoonMessage": {
+    "placeholders": {
+      "feature": {
+        "type": "String"
+      }
+    }
+  },
+  "backToDashboard": "Back to Dashboard",
+  "emailRequired": "Email is required",
+  "emailInvalid": "Enter a valid email address",
+  "passwordRequired": "Password is required",
+  "passwordTooShort": "Password must be at least 6 characters"
+}
