@@ -1,9 +1,8 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../auth/data/repositories/auth_repository.dart';
 import '../providers/chat_history_provider.dart';
 import 'chat_history_sheet.dart';
 import '../widgets/assistant_avatar.dart';
@@ -32,46 +31,47 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final FocusNode _focusNode = FocusNode();
   final ScrollController _scrollController = ScrollController();
 
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        unawaited(
-          ref
-              .read(chatHistoryControllerProvider.notifier)
-              .initialize(force: true),
-        );
-      }
-    });
+  ChatHistoryController? _controllerFor(String userId) {
+    if (ref.read(authStateProvider).valueOrNull?.uid != userId) return null;
+    return ref.read(chatHistoryControllerProvider(userId).notifier);
   }
 
-  Future<void> _sendMessage() async {
+  ChatHistoryState _stateFor(String userId) =>
+      ref.read(chatHistoryControllerProvider(userId));
+
+  Future<void> _sendMessage(String userId) async {
+    final controller = _controllerFor(userId);
+    if (controller == null) return;
     final text = _controller.text.trim();
+    final chatState = ref.read(chatHistoryControllerProvider(userId));
     if (text.isEmpty ||
-        ref.read(chatHistoryControllerProvider).isSending ||
-        ref.read(chatHistoryControllerProvider).isInitializing ||
-        ref.read(chatHistoryControllerProvider).isLoadingMessages) {
+        chatState.isSending ||
+        chatState.isInitializing ||
+        chatState.isLoadingMessages) {
       return;
     }
 
     _controller.clear();
     _focusNode.unfocus();
     _scrollToBottom();
-    await ref.read(chatHistoryControllerProvider.notifier).sendMessage(text);
+    await controller.sendMessage(text);
   }
 
-  Future<void> _retryMessage(String messageId) async {
-    if (ref.read(chatHistoryControllerProvider).isSending) return;
+  Future<void> _retryMessage(String userId, String messageId) async {
+    final controller = _controllerFor(userId);
+    if (controller == null ||
+        ref.read(chatHistoryControllerProvider(userId)).isSending) {
+      return;
+    }
     _focusNode.unfocus();
     _scrollToBottom();
-    await ref
-        .read(chatHistoryControllerProvider.notifier)
-        .retryMessage(messageId);
+    await controller.retryMessage(messageId);
   }
 
-  void _selectSuggestion(String text) {
-    if (ref.read(chatHistoryControllerProvider).isSending) {
+  void _selectSuggestion(String userId, String text) {
+    final controller = _controllerFor(userId);
+    if (controller == null ||
+        ref.read(chatHistoryControllerProvider(userId)).isSending) {
       return;
     }
 
@@ -82,12 +82,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _focusNode.requestFocus();
   }
 
-  Future<void> _createNewConversation() async {
-    final controller = ref.read(chatHistoryControllerProvider.notifier);
+  Future<void> _createNewConversation(String userId) async {
+    final controller = _controllerFor(userId);
+    if (controller == null) return;
     final created = await controller.createNewConversation();
-    if (!mounted || !created) {
+    if (!mounted ||
+        ref.read(authStateProvider).valueOrNull?.uid != userId ||
+        !created) {
       if (mounted) {
-        final error = ref.read(chatHistoryControllerProvider).historyError;
+        if (ref.read(authStateProvider).valueOrNull?.uid != userId) return;
+        final error = _stateFor(userId).historyError;
         if (error != null) {
           ScaffoldMessenger.of(context)
             ..hideCurrentSnackBar()
@@ -104,7 +108,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
-  Future<void> _openHistory() async {
+  Future<void> _openHistory(String userId) async {
+    if (ref.read(authStateProvider).valueOrNull?.uid != userId) return;
     final screenSize = MediaQuery.sizeOf(context);
     final requestedHeight = screenSize.height * 0.82;
     await showModalBottomSheet<void>(
@@ -113,7 +118,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       useRootNavigator: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => ChatHistorySheet(height: requestedHeight),
+      builder: (_) => ChatHistorySheet(height: requestedHeight, userId: userId),
     );
   }
 
@@ -147,8 +152,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
   }
 
-  PreferredSizeWidget _buildHeader(bool isDark) {
-    final chatState = ref.read(chatHistoryControllerProvider);
+  PreferredSizeWidget _buildHeader(bool isDark, String userId) {
+    final chatState = _stateFor(userId);
     final isLoading =
         chatState.isSending ||
         chatState.isInitializing ||
@@ -204,12 +209,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       actions: [
         IconButton(
           tooltip: 'New Chat',
-          onPressed: isLoading ? null : _createNewConversation,
+          onPressed: isLoading ? null : () => _createNewConversation(userId),
           icon: const Icon(Icons.add_comment_outlined),
         ),
         IconButton(
           tooltip: 'History',
-          onPressed: chatState.isSending ? null : _openHistory,
+          onPressed: chatState.isSending ? null : () => _openHistory(userId),
           icon: const Icon(Icons.history_rounded),
         ),
         const SizedBox(width: 4),
@@ -217,7 +222,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
-  Widget _buildHistoryError(String message) {
+  Widget _buildHistoryError(String userId, String message) {
     final theme = Theme.of(context);
     return Center(
       key: const ValueKey('chat-history-error'),
@@ -250,9 +255,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             const SizedBox(height: 16),
             FilledButton.icon(
               key: const ValueKey('chat-history-retry'),
-              onPressed: () => ref
-                  .read(chatHistoryControllerProvider.notifier)
-                  .retryHistoryLoad(),
+              onPressed: () => _controllerFor(userId)?.retryHistoryLoad(),
               icon: const Icon(Icons.refresh_rounded),
               label: const Text('Retry'),
             ),
@@ -262,7 +265,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
-  Widget _buildEmptyState(bool isDark) {
+  Widget _buildEmptyState(bool isDark, String userId) {
     final theme = Theme.of(context);
     final surface = isDark
         ? const Color(0xFF171927)
@@ -347,7 +350,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             color: surface,
                             borderRadius: BorderRadius.circular(16),
                             child: InkWell(
-                              onTap: () => _selectSuggestion(suggestion.text),
+                              onTap: () =>
+                                  _selectSuggestion(userId, suggestion.text),
                               borderRadius: BorderRadius.circular(16),
                               child: Container(
                                 constraints: const BoxConstraints(
@@ -408,7 +412,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
-  Widget _buildConversation(ChatHistoryState chatState) {
+  Widget _buildConversation(ChatHistoryState chatState, String userId) {
     return ListView.builder(
       key: const ValueKey('chat-conversation'),
       controller: _scrollController,
@@ -431,7 +435,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               ? () => _copyResponse(message.text)
               : null,
           onRetry: message.isError && message.retryMessageId != null
-              ? () => _retryMessage(message.retryMessageId!)
+              ? () => _retryMessage(userId, message.retryMessageId!)
               : null,
           isRetrying:
               chatState.isRetrying &&
@@ -441,7 +445,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
-  Widget _buildComposer(bool isDark, bool isLoading) {
+  Widget _buildComposer(bool isDark, bool isLoading, String userId) {
     final theme = Theme.of(context);
     final surface = isDark
         ? const Color(0xFF171A27)
@@ -495,7 +499,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   maxLines: 4,
                   textCapitalization: TextCapitalization.sentences,
                   textInputAction: TextInputAction.send,
-                  onSubmitted: (_) => _sendMessage(),
+                  onSubmitted: (_) => _sendMessage(userId),
                   style: theme.textTheme.bodyMedium?.copyWith(height: 1.45),
                   decoration: InputDecoration(
                     hintText: 'Ask anything…',
@@ -530,7 +534,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   curve: Curves.easeOut,
                   child: IconButton.filled(
                     tooltip: 'Send message',
-                    onPressed: canSend ? _sendMessage : null,
+                    onPressed: canSend ? () => _sendMessage(userId) : null,
                     style: IconButton.styleFrom(
                       minimumSize: const Size(48, 48),
                       backgroundColor: const Color(0xFF8173ED),
@@ -577,11 +581,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final chatState = ref.watch(chatHistoryControllerProvider);
-    ref.listen<ChatHistoryState>(chatHistoryControllerProvider, (
-      previous,
-      next,
-    ) {
+    final authState = ref.watch(authStateProvider);
+    final userId = authState.valueOrNull?.uid;
+    ref.listen(authStateProvider, (previous, next) {
+      if (previous?.valueOrNull?.uid != next.valueOrNull?.uid) {
+        _controller.clear();
+        _focusNode.unfocus();
+      }
+    });
+
+    if (authState.isLoading || userId == null) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+
+    final chatProvider = chatHistoryControllerProvider(userId);
+    final chatState = ref.watch(chatProvider);
+    ref.listen<ChatHistoryState>(chatProvider, (previous, next) {
       if (previous == null ||
           previous.activeSession?.id != next.activeSession?.id ||
           previous.messages.length != next.messages.length) {
@@ -597,7 +612,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
     return Scaffold(
       backgroundColor: background,
-      appBar: _buildHeader(isDark),
+      appBar: _buildHeader(isDark, userId),
       body: DecoratedBox(
         decoration: BoxDecoration(
           gradient: LinearGradient(
@@ -623,10 +638,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       )
                     : chatState.historyError != null &&
                           chatState.messages.isEmpty
-                    ? _buildHistoryError(chatState.historyError!)
+                    ? _buildHistoryError(userId, chatState.historyError!)
                     : chatState.messages.isEmpty
-                    ? _buildEmptyState(isDark)
-                    : _buildConversation(chatState),
+                    ? _buildEmptyState(isDark, userId)
+                    : _buildConversation(chatState, userId),
               ),
             ),
             _buildComposer(
@@ -634,6 +649,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               chatState.isSending ||
                   chatState.isInitializing ||
                   chatState.isLoadingMessages,
+              userId,
             ),
           ],
         ),

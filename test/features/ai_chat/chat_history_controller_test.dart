@@ -18,6 +18,12 @@ class _FakeGeminiChatService implements GeminiChatService {
   Future<String> sendMessage(String message) => onSend(message);
 }
 
+ChatHistoryController _controller(
+  ChatHistoryRepository repository,
+  GeminiChatService gemini, {
+  String userId = 'test-user',
+}) => ChatHistoryController(repository, gemini, userId: userId);
+
 ChatSession _session(String title, DateTime updatedAt) => ChatSession(
   id: ChatMessage.generateId(),
   title: title,
@@ -35,13 +41,74 @@ class _DelayedFirstMessagesRepository extends MemoryChatHistoryRepository {
   int _messageLoadCount = 0;
 
   @override
-  Future<List<ChatMessage>> loadMessages(String sessionId) {
+  Future<List<ChatMessage>> loadMessages({
+    required String expectedUserId,
+    required String sessionId,
+  }) {
     _messageLoadCount++;
     if (_messageLoadCount == 1) {
       loadedMessageSessionIds.add(sessionId);
       return firstMessageLoad.future;
     }
-    return super.loadMessages(sessionId);
+    return super.loadMessages(
+      expectedUserId: expectedUserId,
+      sessionId: sessionId,
+    );
+  }
+}
+
+class _PendingSessionCreationRepository extends MemoryChatHistoryRepository {
+  _PendingSessionCreationRepository()
+    : super(initialSessions: const [], initialMessages: const {});
+
+  final createStarted = Completer<void>();
+  final createdSession = Completer<ChatSession>();
+  final expectedUserIds = <String>[];
+
+  @override
+  Future<ChatSession> createSession({
+    required String expectedUserId,
+    String title = 'New Chat',
+  }) {
+    expectedUserIds.add(expectedUserId);
+    if (!createStarted.isCompleted) createStarted.complete();
+    return createdSession.future;
+  }
+}
+
+class _PendingInitialSaveRepository extends MemoryChatHistoryRepository {
+  _PendingInitialSaveRepository({
+    required super.initialSessions,
+    required super.initialMessages,
+    required this.currentUserId,
+  });
+
+  final saveStarted = Completer<void>();
+  final finishSave = Completer<void>();
+  final expectedUserIds = <String>[];
+  String currentUserId;
+
+  @override
+  Future<void> saveMessage({
+    required String expectedUserId,
+    required String sessionId,
+    required ChatMessage message,
+  }) async {
+    if (message.isUser && !saveStarted.isCompleted) {
+      expectedUserIds.add(expectedUserId);
+      saveStarted.complete();
+      await finishSave.future;
+      if (expectedUserId != currentUserId) {
+        throw const ChatHistoryException(
+          'Your account changed. Please reload chat history.',
+        );
+      }
+    }
+    await super.saveMessage(
+      expectedUserId: expectedUserId,
+      sessionId: sessionId,
+      message: message,
+    );
   }
 }
 
@@ -74,7 +141,7 @@ void main() {
             recent.id: [lateMessage, earlyMessage],
           },
         );
-        final controller = ChatHistoryController(
+        final controller = _controller(
           repository,
           _FakeGeminiChatService((_) async => 'unused'),
         );
@@ -120,7 +187,7 @@ void main() {
             recent.id: [staleRecentMessage],
           },
         );
-        final controller = ChatHistoryController(
+        final controller = _controller(
           repository,
           _FakeGeminiChatService((_) async => 'unused'),
         );
@@ -147,10 +214,313 @@ void main() {
       },
     );
 
+    test(
+      'pending success from one account cannot persist or update another account',
+      () async {
+        final now = DateTime.utc(2025, 5, 1, 12);
+        final sessionA = _session('Account A', now);
+        final sessionB = _session('Account B', now);
+        final repositoryA = MemoryChatHistoryRepository(
+          initialSessions: [sessionA],
+        );
+        final geminiStarted = Completer<void>();
+        final reply = Completer<String>();
+        final controllerA = _controller(
+          repositoryA,
+          _FakeGeminiChatService((_) {
+            geminiStarted.complete();
+            return reply.future;
+          }),
+          userId: 'account-a',
+        );
+        addTearDown(controllerA.dispose);
+        await controllerA.initialize();
+
+        final send = controllerA.sendMessage('Account A private prompt');
+        await geminiStarted.future;
+        controllerA.handleAuthenticationUserChange('account-b');
+
+        final repositoryB = MemoryChatHistoryRepository(
+          initialSessions: [sessionB],
+          initialMessages: {
+            sessionB.id: [
+              ChatMessage(
+                id: ChatMessage.generateId(),
+                text: 'Account B only',
+                isUser: true,
+                createdAt: now,
+              ),
+            ],
+          },
+        );
+        final controllerB = _controller(
+          repositoryB,
+          _FakeGeminiChatService((_) async => 'unused'),
+          userId: 'account-b',
+        );
+        addTearDown(controllerB.dispose);
+        await controllerB.initialize();
+
+        reply.complete('Account A stale answer');
+        await send;
+
+        expect(controllerA.state.messages, isEmpty);
+        expect(controllerB.state.messages.map((message) => message.text), [
+          'Account B only',
+        ]);
+        expect(
+          repositoryA.messagesFor(sessionA.id).map((message) => message.text),
+          ['Account A private prompt'],
+        );
+        expect(repositoryA.savedMessages, hasLength(1));
+        expect(repositoryA.savedMessages.single.expectedUserId, 'account-a');
+        expect(repositoryB.savedMessages, isEmpty);
+      },
+    );
+
+    test(
+      'account change during session creation prevents stale message persistence',
+      () async {
+        final now = DateTime.utc(2025, 5, 1, 12);
+        final sessionB = _session('Account B', now);
+        final repositoryA = _PendingSessionCreationRepository();
+        var geminiCalls = 0;
+        final controllerA = _controller(
+          repositoryA,
+          _FakeGeminiChatService((_) async {
+            geminiCalls++;
+            return 'Unused response';
+          }),
+          userId: 'account-a',
+        );
+        addTearDown(controllerA.dispose);
+        await controllerA.initialize();
+
+        final send = controllerA.sendMessage('Account A pending prompt');
+        await repositoryA.createStarted.future;
+        controllerA.handleAuthenticationUserChange('account-b');
+
+        final repositoryB = MemoryChatHistoryRepository(
+          initialSessions: [sessionB],
+          initialMessages: {
+            sessionB.id: [
+              ChatMessage(
+                id: ChatMessage.generateId(),
+                text: 'Account B private message',
+                isUser: true,
+                createdAt: now,
+              ),
+            ],
+          },
+        );
+        final controllerB = _controller(
+          repositoryB,
+          _FakeGeminiChatService((_) async => 'Unused response'),
+          userId: 'account-b',
+        );
+        addTearDown(controllerB.dispose);
+        await controllerB.initialize();
+
+        repositoryA.createdSession.complete(
+          _session('Created for A', now.add(const Duration(minutes: 1))),
+        );
+        await send;
+
+        expect(repositoryA.expectedUserIds, ['account-a']);
+        expect(repositoryA.savedMessages, isEmpty);
+        expect(geminiCalls, 0);
+        expect(controllerA.state.messages, isEmpty);
+        expect(controllerA.state.conversations, isEmpty);
+        expect(controllerA.state.activeSession, isNull);
+        expect(controllerB.state.activeSession?.id, sessionB.id);
+        expect(controllerB.state.messages.map((message) => message.text), [
+          'Account B private message',
+        ]);
+        expect(repositoryB.savedMessages, isEmpty);
+      },
+    );
+
+    test(
+      'account change during initial user-message persistence blocks stale continuation',
+      () async {
+        final now = DateTime.utc(2025, 5, 1, 12);
+        final sessionA = _session('Account A', now);
+        final sessionB = _session('Account B', now);
+        final repositoryA = _PendingInitialSaveRepository(
+          initialSessions: [sessionA],
+          initialMessages: const {},
+          currentUserId: 'account-a',
+        );
+        var geminiCalls = 0;
+        final controllerA = _controller(
+          repositoryA,
+          _FakeGeminiChatService((_) async {
+            geminiCalls++;
+            return 'Stale response';
+          }),
+          userId: 'account-a',
+        );
+        addTearDown(controllerA.dispose);
+        await controllerA.initialize();
+
+        final send = controllerA.sendMessage('Account A pending save');
+        await repositoryA.saveStarted.future;
+        repositoryA.currentUserId = 'account-b';
+        controllerA.handleAuthenticationUserChange('account-b');
+
+        final repositoryB = MemoryChatHistoryRepository(
+          initialSessions: [sessionB],
+          initialMessages: {
+            sessionB.id: [
+              ChatMessage(
+                id: ChatMessage.generateId(),
+                text: 'Account B private message',
+                isUser: true,
+                createdAt: now,
+              ),
+            ],
+          },
+        );
+        final controllerB = _controller(
+          repositoryB,
+          _FakeGeminiChatService((_) async => 'Unused response'),
+          userId: 'account-b',
+        );
+        addTearDown(controllerB.dispose);
+        await controllerB.initialize();
+
+        repositoryA.finishSave.complete();
+        await send;
+
+        expect(repositoryA.expectedUserIds, ['account-a']);
+        expect(repositoryA.savedMessages, isEmpty);
+        expect(repositoryA.messagesFor(sessionA.id), isEmpty);
+        expect(geminiCalls, 0);
+        expect(controllerA.state.messages, isEmpty);
+        expect(controllerA.state.historyError, isNull);
+        expect(controllerB.state.activeSession?.id, sessionB.id);
+        expect(controllerB.state.messages.map((message) => message.text), [
+          'Account B private message',
+        ]);
+        expect(repositoryB.savedMessages, isEmpty);
+      },
+    );
+
+    test(
+      'Completer-controlled successful new chat persists both messages',
+      () async {
+        final repository = MemoryChatHistoryRepository();
+        final geminiStarted = Completer<void>();
+        final reply = Completer<String>();
+        final controller = _controller(
+          repository,
+          _FakeGeminiChatService((_) {
+            geminiStarted.complete();
+            return reply.future;
+          }),
+        );
+        addTearDown(controller.dispose);
+        await controller.initialize();
+
+        final send = controller.sendMessage('Create and continue this chat');
+        await geminiStarted.future;
+        expect(repository.sessions, hasLength(1));
+        expect(repository.savedMessages, hasLength(1));
+        expect(
+          repository.savedMessages.single.message.text,
+          'Create and continue this chat',
+        );
+
+        reply.complete('The new chat is working.');
+        await send;
+
+        final session = repository.sessions.single;
+        expect(controller.state.activeSession?.id, session.id);
+        expect(
+          repository.messagesFor(session.id).map((message) => message.text),
+          ['Create and continue this chat', 'The new chat is working.'],
+        );
+        expect(controller.state.isSending, isFalse);
+        expect(controller.state.messages.last.text, 'The new chat is working.');
+      },
+    );
+
+    test(
+      'stale Gemini failure cannot add an error to another account state',
+      () async {
+        final sessionA = _session('Account A', DateTime.utc(2025, 5, 1));
+        final repositoryA = MemoryChatHistoryRepository(
+          initialSessions: [sessionA],
+        );
+        final geminiStarted = Completer<void>();
+        final reply = Completer<String>();
+        final controllerA = _controller(
+          repositoryA,
+          _FakeGeminiChatService((_) {
+            geminiStarted.complete();
+            return reply.future;
+          }),
+          userId: 'account-a',
+        );
+        addTearDown(controllerA.dispose);
+        await controllerA.initialize();
+
+        final send = controllerA.sendMessage('Account A prompt');
+        await geminiStarted.future;
+        controllerA.handleAuthenticationUserChange('account-b');
+
+        reply.completeError(const GeminiServiceException('A stale failure'));
+        await send;
+
+        expect(controllerA.state.messages, isEmpty);
+        expect(
+          repositoryA.messagesFor(sessionA.id).map((message) => message.text),
+          ['Account A prompt'],
+        );
+      },
+    );
+
+    test(
+      'forced reinitialization invalidates a pending Gemini completion',
+      () async {
+        final session = _session('Existing conversation', DateTime.utc(2025));
+        final repository = MemoryChatHistoryRepository(
+          initialSessions: [session],
+        );
+        final geminiStarted = Completer<void>();
+        final reply = Completer<String>();
+        final controller = _controller(
+          repository,
+          _FakeGeminiChatService((_) {
+            geminiStarted.complete();
+            return reply.future;
+          }),
+        );
+        addTearDown(controller.dispose);
+        await controller.initialize();
+
+        final send = controller.sendMessage('Pending prompt');
+        await geminiStarted.future;
+        await controller.initialize(force: true);
+
+        reply.complete('Stale answer');
+        await send;
+
+        expect(controller.state.activeSession?.id, session.id);
+        expect(controller.state.messages.map((message) => message.text), [
+          'Pending prompt',
+        ]);
+        expect(
+          repository.messagesFor(session.id).map((message) => message.text),
+          ['Pending prompt'],
+        );
+      },
+    );
+
     test('saves user and assistant messages to the active session', () async {
       final before = DateTime.now().toUtc();
       final repository = MemoryChatHistoryRepository();
-      final controller = ChatHistoryController(
+      final controller = _controller(
         repository,
         _FakeGeminiChatService((text) async {
           expect(text, 'Organize my day');
@@ -204,7 +574,7 @@ void main() {
           ],
         },
       );
-      final controller = ChatHistoryController(
+      final controller = _controller(
         repository,
         _FakeGeminiChatService((_) async => 'Follow-up response'),
       );
@@ -245,7 +615,7 @@ void main() {
               ..loadMessagesError = const ChatHistoryException(
                 'Could not load messages.',
               );
-        final controller = ChatHistoryController(
+        final controller = _controller(
           repository,
           _FakeGeminiChatService((_) async => 'unused'),
         );
@@ -272,7 +642,7 @@ void main() {
     test('retry succeeds without duplicating the user record', () async {
       var calls = 0;
       final repository = MemoryChatHistoryRepository();
-      final controller = ChatHistoryController(
+      final controller = _controller(
         repository,
         _FakeGeminiChatService((text) async {
           calls++;
@@ -319,7 +689,7 @@ void main() {
       () async {
         var calls = 0;
         final repository = MemoryChatHistoryRepository();
-        final controller = ChatHistoryController(
+        final controller = _controller(
           repository,
           _FakeGeminiChatService((_) async {
             calls++;
@@ -371,7 +741,7 @@ void main() {
       () async {
         var calls = 0;
         final repository = MemoryChatHistoryRepository();
-        final controller = ChatHistoryController(
+        final controller = _controller(
           repository,
           _FakeGeminiChatService((_) async {
             calls++;
@@ -410,7 +780,7 @@ void main() {
     test('blocks duplicate retry while a retry is active', () async {
       final retryResponse = Completer<String>();
       var calls = 0;
-      final controller = ChatHistoryController(
+      final controller = _controller(
         MemoryChatHistoryRepository(),
         _FakeGeminiChatService((_) {
           calls++;
@@ -449,7 +819,7 @@ void main() {
         final repository = MemoryChatHistoryRepository(
           initialSessions: [oldSession],
         );
-        final controller = ChatHistoryController(
+        final controller = _controller(
           repository,
           _FakeGeminiChatService((_) async => 'unused'),
         );
@@ -483,9 +853,10 @@ void main() {
       'blocks history mutations while a Gemini request is sending',
       () async {
         final session = _session('Keep me', DateTime.utc(2025, 1, 1));
+        final otherSession = _session('Other chat', DateTime.utc(2025, 1, 2));
         final reply = Completer<String>();
         final repository = MemoryChatHistoryRepository(
-          initialSessions: [session],
+          initialSessions: [session, otherSession],
           initialMessages: {
             session.id: [
               ChatMessage(
@@ -497,7 +868,7 @@ void main() {
             ],
           },
         );
-        final controller = ChatHistoryController(
+        final controller = _controller(
           repository,
           _FakeGeminiChatService((_) => reply.future),
         );
@@ -513,8 +884,12 @@ void main() {
           ),
           isFalse,
         );
+        expect(await controller.openConversation(otherSession.id), isFalse);
         expect(await controller.deleteConversation(session.id), isFalse);
-        expect(repository.sessions.single.title, 'Keep me');
+        expect(
+          repository.sessions.firstWhere((item) => item.id == session.id).title,
+          'Keep me',
+        );
 
         reply.complete('Stopped while sending');
         await send;
@@ -551,7 +926,7 @@ void main() {
             ],
           },
         );
-        final controller = ChatHistoryController(
+        final controller = _controller(
           repository,
           _FakeGeminiChatService((_) async => 'unused'),
         );
@@ -577,7 +952,7 @@ void main() {
           ..saveMessageError = const ChatHistoryException(
             'Could not save message.',
           );
-        final controller = ChatHistoryController(
+        final controller = _controller(
           repository,
           _FakeGeminiChatService((_) async {
             serviceCalls++;
@@ -618,7 +993,7 @@ void main() {
         31,
         (index) => _session('Chat $index', now.add(Duration(minutes: index))),
       );
-      final controller = ChatHistoryController(
+      final controller = _controller(
         MemoryChatHistoryRepository(initialSessions: sessions),
         _FakeGeminiChatService((_) async => 'unused'),
       );

@@ -10,6 +10,7 @@ import 'package:ai_personal_productivity_assistant/features/ai_chat/presentation
 import 'package:ai_personal_productivity_assistant/features/ai_chat/presentation/providers/chat_history_provider.dart';
 import 'package:ai_personal_productivity_assistant/features/ai_chat/presentation/providers/gemini_provider.dart';
 import 'package:ai_personal_productivity_assistant/features/ai_chat/presentation/widgets/thinking_indicator.dart';
+import 'package:ai_personal_productivity_assistant/features/auth/data/repositories/auth_repository.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
@@ -21,7 +22,10 @@ import 'package:http/testing.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'package:ai_personal_productivity_assistant/models/user.dart' as app;
 import 'support/memory_chat_history_repository.dart';
+
+const _chatTestUserId = 'chat-test-user';
 
 class _Harness {
   _Harness(
@@ -68,13 +72,18 @@ class _FakeGeminiChatService implements GeminiChatService {
 Widget _buildChat(
   GeminiChatService service, {
   MemoryChatHistoryRepository? repository,
+  String userId = _chatTestUserId,
 }) {
   return ProviderScope(
     overrides: [
-      geminiServiceProvider.overrideWithValue(service),
-      chatHistoryRepositoryProvider.overrideWithValue(
-        repository ?? MemoryChatHistoryRepository(),
+      authStateProvider.overrideWith(
+        (ref) =>
+            Stream.value(app.User(uid: userId, email: '$userId@example.test')),
       ),
+      geminiServiceProvider.overrideWithValue(service),
+      chatHistoryRepositoryProvider(
+        userId,
+      ).overrideWithValue(repository ?? MemoryChatHistoryRepository()),
     ],
     child: const MaterialApp(home: ChatScreen()),
   );
@@ -882,7 +891,17 @@ void main() {
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
-              chatHistoryRepositoryProvider.overrideWithValue(repository),
+              authStateProvider.overrideWith(
+                (ref) => Stream.value(
+                  app.User(
+                    uid: _chatTestUserId,
+                    email: '$_chatTestUserId@example.test',
+                  ),
+                ),
+              ),
+              chatHistoryRepositoryProvider(
+                _chatTestUserId,
+              ).overrideWithValue(repository),
               geminiServiceProvider.overrideWithValue(
                 _FakeGeminiChatService((_) async => 'unused'),
               ),
@@ -982,11 +1001,16 @@ class _PendingSessionsRepository extends MemoryChatHistoryRepository {
 
   @override
   Future<List<ChatSession>> loadSessions({
+    required String expectedUserId,
     required int offset,
     required int limit,
   }) async {
     await releaseSessions.future;
-    return super.loadSessions(offset: offset, limit: limit);
+    return super.loadSessions(
+      expectedUserId: expectedUserId,
+      offset: offset,
+      limit: limit,
+    );
   }
 }
 
@@ -1024,10 +1048,17 @@ Future<List<String>> _captureDebugLogs(Future<void> Function() action) async {
   return logs;
 }
 
-Widget _buildHistorySheet(MemoryChatHistoryRepository repository) {
+Widget _buildHistorySheet(
+  MemoryChatHistoryRepository repository, {
+  String userId = _chatTestUserId,
+}) {
   return ProviderScope(
     overrides: [
-      chatHistoryRepositoryProvider.overrideWithValue(repository),
+      authStateProvider.overrideWith(
+        (ref) =>
+            Stream.value(app.User(uid: userId, email: '$userId@example.test')),
+      ),
+      chatHistoryRepositoryProvider(userId).overrideWithValue(repository),
       geminiServiceProvider.overrideWithValue(
         _FakeGeminiChatService((_) async => 'unused'),
       ),
@@ -1039,9 +1070,6 @@ Widget _buildHistorySheet(MemoryChatHistoryRepository repository) {
             child: FilledButton(
               key: const ValueKey('open-history'),
               onPressed: () {
-                unawaited(
-                  ref.read(chatHistoryControllerProvider.notifier).initialize(),
-                );
                 showModalBottomSheet<void>(
                   context: context,
                   isScrollControlled: true,
@@ -1058,6 +1086,7 @@ Widget _buildHistorySheet(MemoryChatHistoryRepository repository) {
                     ).copyWith(size: const Size(360, 0)),
                     child: ChatHistorySheet(
                       height: MediaQuery.sizeOf(context).height * 0.82,
+                      userId: userId,
                     ),
                   ),
                 );

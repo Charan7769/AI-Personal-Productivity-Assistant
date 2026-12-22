@@ -14,7 +14,8 @@ class MemoryChatHistoryRepository implements ChatHistoryRepository {
 
   final List<ChatSession> _sessions;
   final Map<String, List<ChatMessage>> _messages;
-  final List<({String sessionId, ChatMessage message})> savedMessages = [];
+  final List<({String expectedUserId, String sessionId, ChatMessage message})>
+  savedMessages = [];
   final List<String> loadedMessageSessionIds = [];
 
   Object? loadSessionsError;
@@ -32,6 +33,7 @@ class MemoryChatHistoryRepository implements ChatHistoryRepository {
 
   @override
   Future<List<ChatSession>> loadSessions({
+    required String expectedUserId,
     required int offset,
     required int limit,
   }) async {
@@ -45,7 +47,10 @@ class MemoryChatHistoryRepository implements ChatHistoryRepository {
   }
 
   @override
-  Future<ChatSession> createSession({String title = 'New Chat'}) async {
+  Future<ChatSession> createSession({
+    required String expectedUserId,
+    String title = 'New Chat',
+  }) async {
     if (createSessionError case final error?) throw error;
     createCount++;
     final now = DateTime.now().toUtc();
@@ -61,7 +66,10 @@ class MemoryChatHistoryRepository implements ChatHistoryRepository {
   }
 
   @override
-  Future<List<ChatMessage>> loadMessages(String sessionId) async {
+  Future<List<ChatMessage>> loadMessages({
+    required String expectedUserId,
+    required String sessionId,
+  }) async {
     loadedMessageSessionIds.add(sessionId);
     if (loadMessagesError case final error?) throw error;
     final messages = [...?_messages[sessionId]]
@@ -76,6 +84,7 @@ class MemoryChatHistoryRepository implements ChatHistoryRepository {
 
   @override
   Future<void> saveMessage({
+    required String expectedUserId,
     required String sessionId,
     required ChatMessage message,
   }) async {
@@ -87,11 +96,16 @@ class MemoryChatHistoryRepository implements ChatHistoryRepository {
     } else {
       messages[existingIndex] = message;
     }
-    savedMessages.add((sessionId: sessionId, message: message));
+    savedMessages.add((
+      expectedUserId: expectedUserId,
+      sessionId: sessionId,
+      message: message,
+    ));
   }
 
   @override
   Future<ChatSession> renameSession({
+    required String expectedUserId,
     required String sessionId,
     required String title,
   }) async {
@@ -104,7 +118,10 @@ class MemoryChatHistoryRepository implements ChatHistoryRepository {
   }
 
   @override
-  Future<void> deleteSession(String sessionId) async {
+  Future<void> deleteSession({
+    required String expectedUserId,
+    required String sessionId,
+  }) async {
     if (deleteSessionError case final error?) throw error;
     _sessions.removeWhere((session) => session.id == sessionId);
     _messages.remove(sessionId);

@@ -71,7 +71,9 @@ void main() {
         overrides: [
           authStateProvider.overrideWith((ref) => authEvents.stream),
           sharedPreferencesProvider.overrideWithValue(preferences),
-          chatHistoryRepositoryProvider.overrideWithValue(repository),
+          chatHistoryRepositoryProvider(
+            'test-user',
+          ).overrideWithValue(repository),
           geminiServiceProvider.overrideWithValue(_FakeGeminiChatService()),
         ],
       );
@@ -146,4 +148,136 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'Account B never renders Account A chat state on the first frame',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      final authEvents = StreamController<User?>.broadcast();
+      final now = DateTime.utc(2025, 6, 1, 12);
+      final sessionA = ChatSession(
+        id: ChatMessage.generateId(),
+        title: 'A private session',
+        createdAt: now,
+        updatedAt: now,
+      );
+      final sessionB = ChatSession(
+        id: ChatMessage.generateId(),
+        title: 'B private session',
+        createdAt: now,
+        updatedAt: now,
+      );
+      final repositoryA = MemoryChatHistoryRepository(
+        initialSessions: [sessionA],
+        initialMessages: {
+          sessionA.id: [
+            ChatMessage(
+              id: ChatMessage.generateId(),
+              text: 'Account A private message',
+              isUser: true,
+              createdAt: now,
+            ),
+          ],
+        },
+      );
+      final repositoryB = _PendingSessionsRepository(
+        initialSessions: [sessionB],
+        initialMessages: {
+          sessionB.id: [
+            ChatMessage(
+              id: ChatMessage.generateId(),
+              text: 'Account B private message',
+              isUser: true,
+              createdAt: now,
+            ),
+          ],
+        },
+      );
+      final container = ProviderContainer(
+        overrides: [
+          authStateProvider.overrideWith((ref) => authEvents.stream),
+          sharedPreferencesProvider.overrideWithValue(preferences),
+          chatHistoryRepositoryProvider(
+            'account-a',
+          ).overrideWithValue(repositoryA),
+          chatHistoryRepositoryProvider(
+            'account-b',
+          ).overrideWithValue(repositoryB),
+          geminiServiceProvider.overrideWithValue(_FakeGeminiChatService()),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await authEvents.close();
+      });
+
+      final router = container.read(appRouterProvider);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(
+            routerConfig: router,
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: const [
+              AppLocalizations.delegate,
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+          ),
+        ),
+      );
+      await tester.pump();
+
+      authEvents.add(User(uid: 'account-a', email: 'a@example.test'));
+      await tester.pumpAndSettle();
+      router.go(AppRoutes.aiChat);
+      await tester.pumpAndSettle();
+      expect(find.text('Account A private message'), findsOneWidget);
+
+      authEvents.add(null);
+      await tester.pumpAndSettle();
+      expect(find.byType(LoginScreen), findsOneWidget);
+
+      authEvents.add(User(uid: 'account-b', email: 'b@example.test'));
+      await tester.pumpAndSettle();
+      router.go(AppRoutes.aiChat);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Account A private message'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('chat-history-loading')),
+        findsOneWidget,
+      );
+
+      repositoryB.releaseSessions.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Account B private message'), findsOneWidget);
+      expect(find.text('Account A private message'), findsNothing);
+    },
+  );
+}
+
+class _PendingSessionsRepository extends MemoryChatHistoryRepository {
+  _PendingSessionsRepository({
+    required super.initialSessions,
+    required super.initialMessages,
+  });
+
+  final releaseSessions = Completer<void>();
+
+  @override
+  Future<List<ChatSession>> loadSessions({
+    required String expectedUserId,
+    required int offset,
+    required int limit,
+  }) async {
+    await releaseSessions.future;
+    return super.loadSessions(
+      expectedUserId: expectedUserId,
+      offset: offset,
+      limit: limit,
+    );
+  }
 }

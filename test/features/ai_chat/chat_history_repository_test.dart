@@ -82,7 +82,7 @@ void main() {
       await expectLater(
         SupabaseChatHistoryRepository(
           client: client,
-        ).loadSessions(offset: 0, limit: 30),
+        ).loadSessions(expectedUserId: _userId, offset: 0, limit: 30),
         throwsA(
           isA<ChatHistoryException>().having(
             (error) => error.message,
@@ -135,6 +135,7 @@ void main() {
         await harness.signIn();
 
         final sessions = await harness.repository.loadSessions(
+          expectedUserId: _userId,
           offset: 30,
           limit: 30,
         );
@@ -171,7 +172,9 @@ void main() {
       addTearDown(harness.dispose);
       await harness.signIn();
 
-      final session = await harness.repository.createSession();
+      final session = await harness.repository.createSession(
+        expectedUserId: _userId,
+      );
 
       expect(session.id, _sessionId);
       expect(createRequest?.method, 'POST');
@@ -212,7 +215,10 @@ void main() {
       addTearDown(harness.dispose);
       await harness.signIn();
 
-      final messages = await harness.repository.loadMessages(_sessionId);
+      final messages = await harness.repository.loadMessages(
+        expectedUserId: _userId,
+        sessionId: _sessionId,
+      );
 
       expect(
         messageRequest?.url.queryParameters['session_id'],
@@ -242,6 +248,7 @@ void main() {
       await harness.signIn();
 
       await harness.repository.saveMessage(
+        expectedUserId: _userId,
         sessionId: _sessionId,
         message: ChatMessage(
           id: _userMessageId,
@@ -287,10 +294,14 @@ void main() {
       await harness.signIn();
 
       final session = await harness.repository.renameSession(
+        expectedUserId: _userId,
         sessionId: _sessionId,
         title: '  Updated title  ',
       );
-      await harness.repository.deleteSession(_sessionId);
+      await harness.repository.deleteSession(
+        expectedUserId: _userId,
+        sessionId: _sessionId,
+      );
 
       final updateRequest = requests.firstWhere(
         (request) => request.method == 'PATCH',
@@ -305,6 +316,39 @@ void main() {
       expect(deleteRequest.url.queryParameters['id'], 'eq.$_sessionId');
       expect(deleteRequest.url.queryParameters['user_id'], 'eq.$_userId');
     });
+
+    test(
+      'rejects an expected-user mismatch before issuing database requests',
+      () async {
+        final requests = <http.Request>[];
+        final harness = _Harness((request) async {
+          requests.add(request);
+          if (request.url.path.endsWith('/auth/v1/token')) {
+            return _authenticatedResponse();
+          }
+          return _jsonResponse([]);
+        });
+        addTearDown(harness.dispose);
+        await harness.signIn();
+        final requestCountAfterSignIn = requests.length;
+
+        await expectLater(
+          harness.repository.loadMessages(
+            expectedUserId: 'another-user',
+            sessionId: _sessionId,
+          ),
+          throwsA(
+            isA<ChatHistoryException>().having(
+              (error) => error.message,
+              'message',
+              contains('account changed'),
+            ),
+          ),
+        );
+
+        expect(requests, hasLength(requestCountAfterSignIn));
+      },
+    );
   });
 }
 

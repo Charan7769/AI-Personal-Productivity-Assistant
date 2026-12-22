@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:ai_personal_productivity_assistant/features/ai_chat/presentation/pages/chat_screen.dart';
+import 'package:ai_personal_productivity_assistant/features/ai_chat/presentation/providers/chat_history_provider.dart';
 
 import '../constants/app_routes.dart';
 import '../l10n/generated/app_localizations.dart';
@@ -15,11 +16,17 @@ import '../../features/placeholder/placeholder_screen.dart';
 import '../../features/settings/settings_screen.dart';
 import '../../features/splash/splash_screen.dart';
 import '../../features/auth/data/repositories/auth_repository.dart';
+import '../../features/auth/providers/auth_state_provider.dart';
 
 /// Provides the application [GoRouter] configuration.
 final appRouterProvider = Provider<GoRouter>((ref) {
   final authRefresh = ValueNotifier<int>(0);
   ref.listen(authStateProvider, (previous, next) {
+    final previousUserId = previous?.valueOrNull?.uid;
+    final nextUserId = next.valueOrNull?.uid;
+    if (previousUserId != null && previousUserId != nextUserId) {
+      ref.invalidate(chatHistoryControllerProvider(previousUserId));
+    }
     authRefresh.value++;
     if (kDebugMode) {
       final status = next.isLoading
@@ -30,6 +37,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           ? 'signed-out'
           : 'signed-in';
       debugPrint('[AppRouter] auth state changed; status=$status');
+    }
+  });
+  ref.listen(authStateNotifierProvider, (previous, next) {
+    final previousUserId = previous?.valueOrNull?.uid;
+    if (previousUserId != null && next.isLoading) {
+      ref.invalidate(chatHistoryControllerProvider(previousUserId));
     }
   });
 

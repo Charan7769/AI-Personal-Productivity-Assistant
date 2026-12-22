@@ -2,17 +2,32 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../../auth/data/repositories/auth_repository.dart';
 import '../../domain/models/chat_session.dart';
 import '../providers/chat_history_provider.dart';
 
 class ChatHistorySheet extends ConsumerWidget {
-  const ChatHistorySheet({super.key, required this.height});
+  const ChatHistorySheet({
+    super.key,
+    required this.height,
+    required this.userId,
+  });
 
   final double height;
+  final String userId;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(chatHistoryControllerProvider);
+    final authState = ref.watch(authStateProvider);
+    if (authState.isLoading || authState.valueOrNull?.uid != userId) {
+      return SizedBox(
+        height: height,
+        child: const Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    final controllerProvider = chatHistoryControllerProvider(userId);
+    final state = ref.watch(controllerProvider);
     final theme = Theme.of(context);
     return SizedBox(
       width: double.infinity,
@@ -55,7 +70,7 @@ class ChatHistorySheet extends ConsumerWidget {
                       _HistoryError(
                         message: state.historyError!,
                         onRetry: () => ref
-                            .read(chatHistoryControllerProvider.notifier)
+                            .read(controllerProvider.notifier)
                             .retryHistoryLoad(),
                       ),
                     Expanded(
@@ -77,7 +92,7 @@ class ChatHistorySheet extends ConsumerWidget {
                               onDelete: (session) =>
                                   _deleteConversation(context, ref, session),
                               onLoadMore: () => ref
-                                  .read(chatHistoryControllerProvider.notifier)
+                                  .read(controllerProvider.notifier)
                                   .loadMoreSessions(),
                             ),
                     ),
@@ -109,10 +124,16 @@ class ChatHistorySheet extends ConsumerWidget {
   }
 
   Future<void> _createConversation(BuildContext context, WidgetRef ref) async {
+    if (!context.mounted ||
+        ref.read(authStateProvider).valueOrNull?.uid != userId) {
+      return;
+    }
     final created = await ref
-        .read(chatHistoryControllerProvider.notifier)
+        .read(chatHistoryControllerProvider(userId).notifier)
         .createNewConversation();
-    if (created && context.mounted) {
+    if (created &&
+        context.mounted &&
+        ref.read(authStateProvider).valueOrNull?.uid == userId) {
       Navigator.of(context).pop();
     }
   }
@@ -122,10 +143,16 @@ class ChatHistorySheet extends ConsumerWidget {
     WidgetRef ref,
     ChatSession session,
   ) async {
+    if (!context.mounted ||
+        ref.read(authStateProvider).valueOrNull?.uid != userId) {
+      return;
+    }
     final opened = await ref
-        .read(chatHistoryControllerProvider.notifier)
+        .read(chatHistoryControllerProvider(userId).notifier)
         .openConversation(session.id);
-    if (opened && context.mounted) {
+    if (opened &&
+        context.mounted &&
+        ref.read(authStateProvider).valueOrNull?.uid == userId) {
       Navigator.of(context).pop();
     }
   }
@@ -140,10 +167,14 @@ class ChatHistorySheet extends ConsumerWidget {
       builder: (_) =>
           _RenameConversationDialog(initialTitle: session.displayTitle),
     );
-    if (title == null || !context.mounted) return;
+    if (title == null ||
+        !context.mounted ||
+        ref.read(authStateProvider).valueOrNull?.uid != userId) {
+      return;
+    }
 
     await ref
-        .read(chatHistoryControllerProvider.notifier)
+        .read(chatHistoryControllerProvider(userId).notifier)
         .renameConversation(sessionId: session.id, title: title);
   }
 
@@ -175,10 +206,14 @@ class ChatHistorySheet extends ConsumerWidget {
         ],
       ),
     );
-    if (confirmed != true || !context.mounted) return;
+    if (confirmed != true ||
+        !context.mounted ||
+        ref.read(authStateProvider).valueOrNull?.uid != userId) {
+      return;
+    }
 
     await ref
-        .read(chatHistoryControllerProvider.notifier)
+        .read(chatHistoryControllerProvider(userId).notifier)
         .deleteConversation(session.id);
   }
 }
