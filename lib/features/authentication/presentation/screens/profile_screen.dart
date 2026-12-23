@@ -6,10 +6,38 @@ import '../../../../core/constants/app_routes.dart';
 import '../../../../core/widgets/page_container.dart';
 import '../../../auth/providers/auth_state_provider.dart';
 import '../../../../features/auth/data/repositories/auth_repository.dart';
+import '../../../auth/services/auth_service.dart';
 
 /// Profile screen with account details and logout action.
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
+
+  Future<void> _signOut(BuildContext context, WidgetRef ref) async {
+    try {
+      await ref.read(authStateNotifierProvider.notifier).signOut();
+    } on LocalSignOutCompletedException catch (error) {
+      if (!context.mounted) return;
+      context.go(AppRoutes.login);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(error.userMessage)));
+      return;
+    } catch (_) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Could not sign out. Please try again.'),
+          ),
+        );
+      return;
+    }
+
+    if (context.mounted) {
+      context.go(AppRoutes.login);
+    }
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -20,12 +48,7 @@ class ProfileScreen extends ConsumerWidget {
         title: const Text('Profile'),
         actions: [
           IconButton(
-            onPressed: () async {
-              await ref.read(authStateNotifierProvider.notifier).signOut();
-              if (context.mounted) {
-                context.go(AppRoutes.login);
-              }
-            },
+            onPressed: () => _signOut(context, ref),
             icon: const Icon(Icons.logout_outlined),
           ),
         ],
@@ -57,12 +80,7 @@ class ProfileScreen extends ConsumerWidget {
               ),
               const Spacer(),
               FilledButton.icon(
-                onPressed: () async {
-                  await ref.read(authStateNotifierProvider.notifier).signOut();
-                  if (context.mounted) {
-                    context.go(AppRoutes.login);
-                  }
-                },
+                onPressed: () => _signOut(context, ref),
                 icon: const Icon(Icons.logout_outlined),
                 label: const Text('Sign Out'),
               ),

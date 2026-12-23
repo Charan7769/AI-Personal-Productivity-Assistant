@@ -12,10 +12,38 @@ import '../../core/widgets/responsive_scaffold.dart';
 import '../../models/dashboard_feature.dart';
 import '../../features/auth/data/repositories/auth_repository.dart';
 import '../auth/providers/auth_state_provider.dart';
+import '../auth/services/auth_service.dart';
 
 /// Home dashboard with navigation placeholders for core features.
 class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({super.key});
+
+  Future<void> _signOut(BuildContext context, WidgetRef ref) async {
+    try {
+      await ref.read(authStateNotifierProvider.notifier).signOut();
+    } on LocalSignOutCompletedException catch (error) {
+      if (!context.mounted) return;
+      context.go(AppRoutes.login);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(error.userMessage)));
+      return;
+    } catch (_) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Could not sign out. Please try again.'),
+          ),
+        );
+      return;
+    }
+
+    if (context.mounted) {
+      context.go(AppRoutes.login);
+    }
+  }
 
   List<DashboardFeature> _features(BuildContext context) {
     return [
@@ -87,12 +115,7 @@ class DashboardScreen extends ConsumerWidget {
             icon: const Icon(Icons.person_outline),
           ),
           IconButton(
-            onPressed: () async {
-              await ref.read(authStateNotifierProvider.notifier).signOut();
-              if (context.mounted) {
-                context.go(AppRoutes.login);
-              }
-            },
+            onPressed: () => _signOut(context, ref),
             icon: const Icon(Icons.logout_outlined),
           ),
         ],
@@ -147,7 +170,7 @@ class DashboardScreen extends ConsumerWidget {
                           MaterialPageRoute(
                             builder: (context) => const ChatScreen(),
                           ),
-                       );
+                        );
                       } else {
                         context.push(feature.route);
                       }

@@ -3,7 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/constants/app_routes.dart';
+import '../../../../models/user.dart';
+import '../auth_error_messages.dart';
+import '../../domain/registration_result.dart';
 import '../../providers/auth_state_provider.dart';
+import '../validation/password_validation.dart';
 
 class RegisterScreen extends ConsumerStatefulWidget {
   const RegisterScreen({super.key});
@@ -37,24 +41,38 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     setState(() => _isSubmitting = true);
 
     try {
-      await ref.read(authStateNotifierProvider.notifier).register(
-        name: _nameController.text.trim(),
-        email: _emailController.text.trim(),
-        password: _passwordController.text,
-      );
+      final result = await ref
+          .read(authStateNotifierProvider.notifier)
+          .register(
+            name: _nameController.text.trim(),
+            email: _emailController.text.trim(),
+            password: _passwordController.text,
+          );
       if (!mounted) {
         return;
       }
+      final confirmationPending =
+          result is RegistrationPendingEmailConfirmation<User>;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Account created successfully.')),
+        SnackBar(
+          content: Text(
+            confirmationPending
+                ? 'If an account was created, check your email for a verification link before signing in.'
+                : 'Account created successfully.',
+          ),
+        ),
       );
-      context.go(AppRoutes.dashboard);
+      context.go(confirmationPending ? AppRoutes.login : AppRoutes.dashboard);
     } catch (error) {
       if (!mounted) {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.toString().replaceFirst('Exception: ', ''))),
+        SnackBar(
+          content: Text(
+            AuthErrorMessages.forError(error, AuthErrorContext.registration),
+          ),
+        ),
       );
     } finally {
       if (mounted) {
@@ -110,7 +128,9 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                         if (value == null || value.trim().isEmpty) {
                           return 'Email is required.';
                         }
-                        final emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+                        final emailRegex = RegExp(
+                          r'^[^@\s]+@[^@\s]+\.[^@\s]+$',
+                        );
                         if (!emailRegex.hasMatch(value.trim())) {
                           return 'Enter a valid email address.';
                         }
@@ -122,21 +142,15 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                       controller: _passwordController,
                       obscureText: true,
                       decoration: const InputDecoration(labelText: 'Password'),
-                      validator: (value) {
-                        if (value == null || value.isEmpty) {
-                          return 'Password is required.';
-                        }
-                        if (value.length < 6) {
-                          return 'Password must be at least 6 characters.';
-                        }
-                        return null;
-                      },
+                      validator: PasswordValidation.validateNewPassword,
                     ),
                     const SizedBox(height: 16),
                     TextFormField(
                       controller: _confirmPasswordController,
                       obscureText: true,
-                      decoration: const InputDecoration(labelText: 'Confirm password'),
+                      decoration: const InputDecoration(
+                        labelText: 'Confirm password',
+                      ),
                       validator: (value) {
                         if (value == null || value.isEmpty) {
                           return 'Please confirm your password.';
@@ -157,11 +171,17 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
                           : const Icon(Icons.person_add_alt_1_rounded),
-                      label: Text(_isSubmitting ? 'Creating account...' : 'Create account'),
+                      label: Text(
+                        _isSubmitting
+                            ? 'Creating account...'
+                            : 'Create account',
+                      ),
                     ),
                     const SizedBox(height: 12),
                     TextButton(
-                      onPressed: () => context.go(AppRoutes.login),
+                      onPressed: _isSubmitting
+                          ? null
+                          : () => context.go(AppRoutes.login),
                       child: const Text('Already have an account? Sign in'),
                     ),
                   ],

@@ -8,6 +8,7 @@ import '../../../../core/utils/extensions.dart';
 import '../../../../core/utils/responsive_layout.dart';
 import '../../../../core/widgets/app_logo.dart';
 import '../../../../core/widgets/page_container.dart';
+import '../../../auth/presentation/auth_error_messages.dart';
 import '../../../auth/providers/auth_state_provider.dart';
 
 /// Login screen for email/password and Google authentication.
@@ -41,10 +42,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     setState(() => _isLoading = true);
 
     try {
-      await ref.read(authStateNotifierProvider.notifier).signIn(
-        email: _emailController.text.trim(),
-        password: _passwordController.text,
-      );
+      await ref
+          .read(authStateNotifierProvider.notifier)
+          .signIn(
+            email: _emailController.text.trim(),
+            password: _passwordController.text,
+          );
 
       if (!mounted) {
         return;
@@ -57,7 +60,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       }
 
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.toString())),
+        SnackBar(
+          content: Text(
+            AuthErrorMessages.forError(error, AuthErrorContext.signIn),
+          ),
+        ),
       );
     } finally {
       if (mounted) {
@@ -68,7 +75,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   Future<void> _handleGoogleSignIn() async {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Google sign-in is not enabled for this Supabase setup.')),
+      const SnackBar(
+        content: Text('Google sign-in is not enabled for this Supabase setup.'),
+      ),
     );
   }
 
@@ -174,7 +183,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       Align(
                         alignment: Alignment.centerRight,
                         child: TextButton(
-                          onPressed: () => context.push(AppRoutes.forgotPassword),
+                          onPressed: _isLoading
+                              ? null
+                              : () => context.push(AppRoutes.forgotPassword),
                           child: Text(context.l10n.forgotPassword),
                         ),
                       ),
@@ -185,7 +196,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             ? const SizedBox(
                                 height: 20,
                                 width: 20,
-                                child: CircularProgressIndicator(strokeWidth: 2),
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
                               )
                             : Text(context.l10n.signIn),
                       ),
@@ -201,7 +214,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         children: [
                           const Text('Need an account?'),
                           TextButton(
-                            onPressed: () => context.push(AppRoutes.register),
+                            onPressed: _isLoading
+                                ? null
+                                : () => context.push(AppRoutes.register),
                             child: const Text('Create one'),
                           ),
                         ],

@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../core/constants/app_routes.dart';
 import '../../providers/auth_state_provider.dart';
+import '../auth_error_messages.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -33,23 +34,29 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     setState(() => _isSubmitting = true);
 
     try {
-      await ref.read(authStateNotifierProvider.notifier).signIn(
-        email: _emailController.text.trim(),
-        password: _passwordController.text,
-      );
+      await ref
+          .read(authStateNotifierProvider.notifier)
+          .signIn(
+            email: _emailController.text.trim(),
+            password: _passwordController.text,
+          );
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Signed in successfully.')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Signed in successfully.')));
       context.go(AppRoutes.dashboard);
     } catch (error) {
       if (!mounted) {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.toString().replaceFirst('Exception: ', ''))),
+        SnackBar(
+          content: Text(
+            AuthErrorMessages.forError(error, AuthErrorContext.signIn),
+          ),
+        ),
       );
     } finally {
       if (mounted) {
@@ -94,7 +101,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         if (value == null || value.trim().isEmpty) {
                           return 'Email is required.';
                         }
-                        final emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+                        final emailRegex = RegExp(
+                          r'^[^@\s]+@[^@\s]+\.[^@\s]+$',
+                        );
                         if (!emailRegex.hasMatch(value.trim())) {
                           return 'Enter a valid email address.';
                         }
@@ -130,11 +139,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     ),
                     const SizedBox(height: 12),
                     TextButton(
-                      onPressed: () => context.push(AppRoutes.forgotPassword),
+                      onPressed: _isSubmitting
+                          ? null
+                          : () => context.push(AppRoutes.forgotPassword),
                       child: const Text('Forgot password?'),
                     ),
                     TextButton(
-                      onPressed: () => context.push(AppRoutes.register),
+                      onPressed: _isSubmitting
+                          ? null
+                          : () => context.push(AppRoutes.register),
                       child: const Text('Create account'),
                     ),
                   ],

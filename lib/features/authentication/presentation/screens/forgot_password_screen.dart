@@ -6,6 +6,7 @@ import '../../../../core/utils/extensions.dart';
 import '../../../../core/utils/responsive_layout.dart';
 import '../../../../core/widgets/app_logo.dart';
 import '../../../../core/widgets/page_container.dart';
+import '../../../auth/presentation/auth_error_messages.dart';
 import '../../../auth/providers/auth_state_provider.dart';
 
 /// UI for initiating a password reset email.
@@ -13,7 +14,8 @@ class ForgotPasswordScreen extends ConsumerStatefulWidget {
   const ForgotPasswordScreen({super.key});
 
   @override
-  ConsumerState<ForgotPasswordScreen> createState() => _ForgotPasswordScreenState();
+  ConsumerState<ForgotPasswordScreen> createState() =>
+      _ForgotPasswordScreenState();
 }
 
 class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
@@ -35,16 +37,20 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
     setState(() => _isLoading = true);
 
     try {
-      await ref.read(authStateNotifierProvider.notifier).sendPasswordResetEmail(
-        _emailController.text.trim(),
-      );
+      await ref
+          .read(authStateNotifierProvider.notifier)
+          .sendPasswordResetEmail(_emailController.text.trim());
 
       if (!mounted) {
         return;
       }
 
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('A password reset email has been sent.')),
+        const SnackBar(
+          content: Text(
+            'If an account exists for this email, password reset instructions will be sent.',
+          ),
+        ),
       );
       context.pop();
     } catch (error) {
@@ -53,7 +59,11 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
       }
 
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.toString())),
+        SnackBar(
+          content: Text(
+            AuthErrorMessages.forError(error, AuthErrorContext.passwordReset),
+          ),
+        ),
       );
     } finally {
       if (mounted) {
@@ -126,7 +136,9 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                             ? const SizedBox(
                                 height: 20,
                                 width: 20,
-                                child: CircularProgressIndicator(strokeWidth: 2),
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
                               )
                             : const Text('Send Reset Link'),
                       ),

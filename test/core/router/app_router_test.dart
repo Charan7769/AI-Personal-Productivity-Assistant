@@ -12,6 +12,8 @@ import 'package:ai_personal_productivity_assistant/features/ai_chat/presentation
 import 'package:ai_personal_productivity_assistant/features/ai_chat/presentation/providers/gemini_provider.dart';
 import 'package:ai_personal_productivity_assistant/features/auth/data/repositories/auth_repository.dart';
 import 'package:ai_personal_productivity_assistant/features/auth/presentation/screens/login_screen.dart';
+import 'package:ai_personal_productivity_assistant/features/auth/presentation/screens/new_password_screen.dart';
+import 'package:ai_personal_productivity_assistant/features/auth/services/auth_service.dart';
 import 'package:ai_personal_productivity_assistant/models/user.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -70,6 +72,9 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           authStateProvider.overrideWith((ref) => authEvents.stream),
+          authRepositoryProvider.overrideWith(
+            (ref) => _RouterAuthRepository(ref, const Stream.empty()),
+          ),
           sharedPreferencesProvider.overrideWithValue(preferences),
           chatHistoryRepositoryProvider(
             'test-user',
@@ -197,6 +202,9 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           authStateProvider.overrideWith((ref) => authEvents.stream),
+          authRepositoryProvider.overrideWith(
+            (ref) => _RouterAuthRepository(ref, const Stream.empty()),
+          ),
           sharedPreferencesProvider.overrideWithValue(preferences),
           chatHistoryRepositoryProvider(
             'account-a',
@@ -257,6 +265,72 @@ void main() {
       expect(find.text('Account A private message'), findsNothing);
     },
   );
+
+  testWidgets(
+    'password recovery event routes signed-in users to the recovery screen',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      final authEvents = StreamController<User?>.broadcast();
+      final recoveryEvents =
+          StreamController<PasswordRecoveryEvent>.broadcast();
+      final container = ProviderContainer(
+        overrides: [
+          authStateProvider.overrideWith((ref) => authEvents.stream),
+          authRepositoryProvider.overrideWith(
+            (ref) => _RouterAuthRepository(ref, recoveryEvents.stream),
+          ),
+          sharedPreferencesProvider.overrideWithValue(preferences),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await authEvents.close();
+        await recoveryEvents.close();
+      });
+
+      final router = container.read(appRouterProvider);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(
+            routerConfig: router,
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: const [
+              AppLocalizations.delegate,
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+          ),
+        ),
+      );
+      await tester.pump();
+
+      authEvents.add(User(uid: 'recovery-user', email: 'user@example.test'));
+      await tester.pumpAndSettle();
+      router.go(AppRoutes.dashboard);
+      await tester.pumpAndSettle();
+
+      recoveryEvents.add(
+        const PasswordRecoveryEvent.recoverySessionReady(
+          userId: 'recovery-user',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NewPasswordScreen), findsOneWidget);
+      expect(find.text('Set a new password'), findsOneWidget);
+      expect(
+        router.routerDelegate.currentConfiguration.uri.path,
+        AppRoutes.passwordRecovery,
+      );
+
+      recoveryEvents.add(const PasswordRecoveryEvent.invalidLink());
+      await tester.pumpAndSettle();
+      expect(find.text('Recovery link unavailable'), findsOneWidget);
+    },
+  );
 }
 
 class _PendingSessionsRepository extends MemoryChatHistoryRepository {
@@ -280,4 +354,13 @@ class _PendingSessionsRepository extends MemoryChatHistoryRepository {
       limit: limit,
     );
   }
+}
+
+class _RouterAuthRepository extends AuthRepository {
+  _RouterAuthRepository(super.ref, this._recoveryEvents);
+
+  final Stream<PasswordRecoveryEvent> _recoveryEvents;
+
+  @override
+  Stream<PasswordRecoveryEvent> passwordRecoveryEvents() => _recoveryEvents;
 }

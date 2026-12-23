@@ -4,12 +4,14 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../core/constants/app_routes.dart';
 import '../../providers/auth_state_provider.dart';
+import '../auth_error_messages.dart';
 
 class ForgotPasswordScreen extends ConsumerStatefulWidget {
   const ForgotPasswordScreen({super.key});
 
   @override
-  ConsumerState<ForgotPasswordScreen> createState() => _ForgotPasswordScreenState();
+  ConsumerState<ForgotPasswordScreen> createState() =>
+      _ForgotPasswordScreenState();
 }
 
 class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
@@ -31,14 +33,18 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
     setState(() => _isSubmitting = true);
 
     try {
-      await ref.read(authStateNotifierProvider.notifier).sendPasswordResetEmail(
-        _emailController.text.trim(),
-      );
+      await ref
+          .read(authStateNotifierProvider.notifier)
+          .sendPasswordResetEmail(_emailController.text.trim());
       if (!mounted) {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Password reset instructions sent.')),
+        const SnackBar(
+          content: Text(
+            'If an account exists for this email, password reset instructions will be sent.',
+          ),
+        ),
       );
       context.go(AppRoutes.login);
     } catch (error) {
@@ -46,7 +52,11 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.toString().replaceFirst('Exception: ', ''))),
+        SnackBar(
+          content: Text(
+            AuthErrorMessages.forError(error, AuthErrorContext.passwordReset),
+          ),
+        ),
       );
     } finally {
       if (mounted) {
@@ -92,7 +102,9 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                         if (value == null || value.trim().isEmpty) {
                           return 'Email is required.';
                         }
-                        final emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+                        final emailRegex = RegExp(
+                          r'^[^@\s]+@[^@\s]+\.[^@\s]+$',
+                        );
                         if (!emailRegex.hasMatch(value.trim())) {
                           return 'Enter a valid email address.';
                         }
@@ -109,7 +121,9 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
                           : const Icon(Icons.email_outlined),
-                      label: Text(_isSubmitting ? 'Sending...' : 'Send reset link'),
+                      label: Text(
+                        _isSubmitting ? 'Sending...' : 'Send reset link',
+                      ),
                     ),
                     const SizedBox(height: 12),
                     TextButton(

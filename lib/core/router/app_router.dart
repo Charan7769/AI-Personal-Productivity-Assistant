@@ -9,6 +9,8 @@ import '../l10n/generated/app_localizations.dart';
 import '../../features/auth/presentation/screens/login_screen.dart';
 import '../../features/auth/presentation/screens/forgot_password_screen.dart';
 import '../../features/auth/presentation/screens/register_screen.dart';
+import '../../features/auth/presentation/screens/new_password_screen.dart';
+import '../../features/auth/providers/password_recovery_provider.dart';
 import '../../features/authentication/presentation/screens/profile_screen.dart';
 import '../../features/dashboard/dashboard_screen.dart';
 import '../../features/onboarding/onboarding_screen.dart';
@@ -45,12 +47,32 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ref.invalidate(chatHistoryControllerProvider(previousUserId));
     }
   });
+  ref.listen(passwordRecoveryControllerProvider, (previous, next) {
+    authRefresh.value++;
+  });
 
   final router = GoRouter(
     initialLocation: AppRoutes.splash,
     refreshListenable: authRefresh,
-    debugLogDiagnostics: true,
+    debugLogDiagnostics: false,
     redirect: (context, state) {
+      final isPasswordRecoveryRoute =
+          state.matchedLocation == AppRoutes.passwordRecovery;
+      if (isPasswordRecoveryRoute) {
+        return null;
+      }
+
+      final recoveryStatus = ref.read(passwordRecoveryControllerProvider);
+      final hasRecoverySession = ref
+          .read(passwordRecoveryControllerProvider.notifier)
+          .hasRecoverySession;
+      if (recoveryStatus == PasswordRecoveryStatus.ready ||
+          recoveryStatus == PasswordRecoveryStatus.updating ||
+          (recoveryStatus == PasswordRecoveryStatus.recoverableError &&
+              hasRecoverySession)) {
+        return AppRoutes.passwordRecovery;
+      }
+
       final authState = ref.read(authStateProvider);
       final authStatus = authState.isLoading
           ? 'loading'
@@ -66,6 +88,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         AppRoutes.login,
         AppRoutes.register,
         AppRoutes.forgotPassword,
+        AppRoutes.passwordRecovery,
       ].contains(state.matchedLocation);
 
       if (authState.isLoading) {
@@ -128,6 +151,18 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.forgotPassword,
         name: 'forgot-password',
         builder: (context, state) => const ForgotPasswordScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.passwordRecovery,
+        name: 'password-recovery',
+        builder: (context, state) {
+          final recoveryStatus = ref.read(passwordRecoveryControllerProvider);
+          return NewPasswordScreen(
+            isInvalidLink:
+                recoveryStatus == PasswordRecoveryStatus.waitingForLink &&
+                hasInvalidPasswordRecoveryLink(state.uri),
+          );
+        },
       ),
       GoRoute(
         path: AppRoutes.profile,

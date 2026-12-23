@@ -2,12 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../../core/constants/app_constants.dart';
 import '../../../../core/constants/app_routes.dart';
 import '../../../../core/utils/extensions.dart';
 import '../../../../core/utils/responsive_layout.dart';
 import '../../../../core/widgets/app_logo.dart';
 import '../../../../core/widgets/page_container.dart';
+import '../../../../models/user.dart';
+import '../../../auth/domain/registration_result.dart';
+import '../../../auth/presentation/auth_error_messages.dart';
+import '../../../auth/presentation/validation/password_validation.dart';
 import '../../../auth/providers/auth_state_provider.dart';
 
 /// Registration screen for creating a new account.
@@ -23,7 +26,8 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
-  final TextEditingController _confirmPasswordController = TextEditingController();
+  final TextEditingController _confirmPasswordController =
+      TextEditingController();
 
   bool _isLoading = false;
   bool _obscurePassword = true;
@@ -46,24 +50,41 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     setState(() => _isLoading = true);
 
     try {
-      await ref.read(authStateNotifierProvider.notifier).register(
-        name: _nameController.text.trim(),
-        email: _emailController.text.trim(),
-        password: _passwordController.text,
-      );
+      final result = await ref
+          .read(authStateNotifierProvider.notifier)
+          .register(
+            name: _nameController.text.trim(),
+            email: _emailController.text.trim(),
+            password: _passwordController.text,
+          );
 
       if (!mounted) {
         return;
       }
 
-      context.go(AppRoutes.dashboard);
+      if (result is RegistrationPendingEmailConfirmation<User>) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'If an account was created, check your email for a verification link before signing in.',
+            ),
+          ),
+        );
+        context.go(AppRoutes.login);
+      } else {
+        context.go(AppRoutes.dashboard);
+      }
     } catch (error) {
       if (!mounted) {
         return;
       }
 
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.toString())),
+        SnackBar(
+          content: Text(
+            AuthErrorMessages.forError(error, AuthErrorContext.registration),
+          ),
+        ),
       );
     } finally {
       if (mounted) {
@@ -90,13 +111,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   }
 
   String? _validatePassword(String? value) {
-    if (value.isNullOrBlank) {
-      return context.l10n.passwordRequired;
-    }
-    if (value!.length < AppConstants.minPasswordLength) {
-      return context.l10n.passwordTooShort;
-    }
-    return null;
+    return PasswordValidation.validateNewPassword(value);
   }
 
   String? _validateConfirmPassword(String? value) {
@@ -203,7 +218,8 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                           suffixIcon: IconButton(
                             onPressed: () {
                               setState(() {
-                                _obscureConfirmPassword = !_obscureConfirmPassword;
+                                _obscureConfirmPassword =
+                                    !_obscureConfirmPassword;
                               });
                             },
                             icon: Icon(
@@ -222,13 +238,15 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                             ? const SizedBox(
                                 height: 20,
                                 width: 20,
-                                child: CircularProgressIndicator(strokeWidth: 2),
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
                               )
                             : const Text('Create Account'),
                       ),
                       const SizedBox(height: 16),
                       TextButton(
-                        onPressed: () => context.pop(),
+                        onPressed: _isLoading ? null : () => context.pop(),
                         child: const Text('Already have an account? Sign in'),
                       ),
                     ],
